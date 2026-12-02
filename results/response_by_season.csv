@@ -1,0 +1,5 @@
+season,response_ratio,response_ratio_large,pairs,pairs_large
+winter,0.9087,0.916,17280,7891
+spring,0.7366,0.7712,17648,7820
+summer,0.8711,0.8975,25152,9999
+autumn,0.7893,0.8043,22384,9879

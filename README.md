@@ -6,19 +6,23 @@
 
 Batteries are arriving in Poland by the gigawatt, and they all earn from the same thing: the gap between cheap
 midday or night hours and the expensive evening. Every battery that charges at noon and discharges at 19:00 narrows
-that gap for all the others. This project measures how fast. It fits an empirical supply curve (day-ahead price
-against residual load) on public data of the transmission system operator PSE, then lets a fleet of 0-10 GW of
-batteries trade the 2025 prices while moving them along that curve. It is the storage counterpart of solar price
+that gap for all the others. This project measures how fast. It fits an empirical supply curve (price against
+residual load) on public data of the transmission system operator PSE, then lets a fleet of 0-10 GW of batteries
+trade the 2025 prices while moving them along that curve. It is the storage counterpart of solar price
 cannibalisation ([pl-capture-price](https://github.com/kwwaleszczynski-del/pl-capture-price)): an illustration of
 the mechanism, not a price forecast.
 
 ![revenue per MW and fleet revenue against fleet size](docs/img/revenue.png)
 
-**In short (2025 prices, 2-hour batteries):** the first MW earns 308 k PLN per year from day-ahead arbitrage. With
+**In short (2025 RCE prices, 2-hour batteries):** the first MW earns 308 k PLN per year from price arbitrage. With
 2 GW of new batteries in the system each MW earns 203 k PLN (-34%), with 5 GW 128 k PLN (-58%) and with 10 GW 72 k
 PLN (-76%). The next MW added to a 5 GW fleet still earns 128 k PLN itself, but it raises the revenue of the whole
 fleet by only 45 k PLN, because it also takes spread away from the batteries already there. A 4-hour fleet saturates
-faster: its total revenue stops growing at about 5.5 GW.
+faster: its total revenue stops growing at about 5.5 GW. **The amounts in PLN belong to one year and one price
+series; the relative drops travel better.** Replayed on 2024 (from 14 June) or 2026 (to 21 October) prices, the first
+MW earns 379 or 426 k PLN a year, and on the SDAC day-ahead price instead of RCE 328 k PLN; across these variants the
+drop is 31-35% at 2 GW and 53-60% at 5 GW. With perfect foresight replaced by yesterday's schedule, even the first MW
+earns 18% less ([Robustness](#robustness)).
 
 ## The problem
 
@@ -34,7 +38,13 @@ for the next GW.
 
 **Data.** Prices and fundamentals come from the public PSE reports API (details in
 [Data source](#data-source-and-terms-of-use)): the RCE price (`rce-pln`) and national demand, PV and wind
-generation (`his-wlk-cal`), every 15 minutes since 14 June 2024. The residual load of interval $`t`$ is
+generation (`his-wlk-cal`), every 15 minutes since 14 June 2024. RCE (*rynkowa cena energii*) is the market price
+of electricity that PSE publishes and that is used, for example, to settle prosumers. It is **not** the clearing
+price of the day-ahead market: the SDAC price for the Polish bidding zone (`csdac-pln`), which a battery selling on
+the day-ahead market would actually receive, differs from it in almost every quarter-hour of 2025 (median absolute
+difference 16 PLN/MWh). RCE is the main series here, so that the 0 GW row matches bess-arbitrage-pl; the whole
+fleet run is repeated on SDAC prices in [Robustness](#robustness). The analysis uses the complete delivery days
+before the run date (here 14 June 2024 to 21 October 2026). The residual load of interval $`t`$ is
 
 ```math
 L_t = D_t - G^{\mathrm{PV}}_t - G^{\mathrm{W}}_t
@@ -75,12 +85,15 @@ fleet makes (1 means the curve gets the response right on average, below 1 means
 | monotone, per month x hour | year ahead | 0.61 | 0.42 | 93 | 0.88 |
 | monotone, load net of imports, per month x hour | blocked CV | 0.74 | 0.37 | 94 | 0.87 |
 
-The curve per month and hour is best on every score of the blocked test. Load net of imports (demand minus PV, wind
-and the cross-border balance) explains day-to-day changes worse, because imports themselves react to the price; the
-residual load lets them react as they did historically. Even the best curve overstates the price response: actual
-changes are 84% of the predicted ones. **The fleet therefore uses $`s = 0.84`$**, calibrated by this test; the
-uncalibrated curve ($`s = 1`$) and a much flatter response ($`s = 0.5`$) are shown as a sensitivity. The response
-ratio is higher in winter (about 0.9) than in spring (about 0.74); one scale is used for the whole year.
+The curve per month and hour has the highest R² and the smallest error of the blocked test. Load net of imports
+(demand minus PV, wind and the cross-border balance) has a response ratio closer to 1 (0.87), but it explains
+day-to-day changes much worse (R² 0.37 against 0.46), because imports themselves react to the price; the residual
+load lets them react as they did historically. The curve per month and hour overstates the price response: actual
+changes are 84% of the predicted ones. **The fleet therefore uses $`s = 0.84`$**, calibrated by this test.
+Resampling whole weeks (week-block bootstrap, 2,000 draws) gives a 95% interval of **0.79-0.91**; both ends, the
+uncalibrated curve ($`s = 1`$) and a much flatter response ($`s = 0.5`$) are shown below. The response ratio differs
+by season: 0.92 in winter, 0.90 in summer, 0.80 in autumn and 0.77 in spring (pairs with load moves of at least 2 GW,
+[`results/response_by_season.csv`](results/response_by_season.csv)); one scale is used for the whole year.
 
 ![supply curves](docs/img/supply_curves.png)
 
@@ -109,8 +122,11 @@ e_t = e_{t-1} + \eta \, \Delta t \, c_t - \frac{\Delta t}{\eta} d_t , \qquad
 ```
 
 with charging $`c_t`$, discharging $`d_t`$, stored energy $`e_t`$, energy capacity $`E = N \cdot`$ duration and
-$`\Delta t`$ = 0.25 h. The integral is piecewise quadratic and convex; it is represented exactly at 40 breakpoints per
-interval (segment variables filled in merit order), so each day is a linear program (HiGHS via SciPy). Where the LP
+$`\Delta t`$ = 0.25 h. The integral is piecewise quadratic and convex. It is replaced by its chords between 41
+breakpoints per interval (40 equal segments of $`[-N, N]`$, segment variables filled in merit order), which is
+exact at the breakpoints and slightly overstates the cost between them, so each day is a linear program (HiGHS via
+SciPy); prices and revenue are then evaluated on the exact curve. With 160 segments the revenue per MW changes by
+less than 0.1% up to 2 GW, +0.2% at 5 GW and +0.8% at 10 GW (see [Robustness](#robustness)). Where the LP
 charges and discharges in the same interval (burning energy through losses at deeply negative prices), the day is
 solved again as a MILP with a binary mode per interval. At $`N = 0`$ a 1 MW battery trades the observed prices; this
 reproduces the daily revenues of bess-arbitrage-pl for 2025 to within $`10^{-11}`$ PLN.
@@ -128,7 +144,9 @@ from the incumbents. It is computed by central differences on a 0.5 GW grid ($`R
 
 ## Results
 
-Base year 2025 (365 days), RCE prices, impact scale 0.84. All tables are in [`results/`](results/).
+Base year 2025 (365 days), RCE prices, impact scale 0.84. All tables are in [`results/`](results/). The amounts
+belong to 2025 prices; how they change with the price series, the year and the model choices is in
+[Robustness](#robustness).
 
 **2-hour batteries**
 
@@ -150,8 +168,8 @@ Base year 2025 (365 days), RCE prices, impact scale 0.84. All tables are in [`re
 | 5 GW | 155 | -69% | 9 | 777 | 0.81 | 310 | 553 | 364 | 78 |
 | 10 GW | 61 | -88% | -61 | 605 | 0.60 | 207 | 525 | 397 | 29 |
 
-**Revenue per MW falls fast at first.** The first GW of 2-hour batteries takes 20% off the revenue of every MW, the
-second another 18%. The cut is deepest in winter, when the curve is steep at high loads and spreads are small:
+**Revenue per MW falls fast at first.** The first GW of 2-hour batteries takes 20% off the revenue of every MW
+(308 to 247 k PLN), the second another 14% of the first-MW value (to 203 k PLN, 18% less than at 1 GW). The cut is deepest in winter, when the curve is steep at high loads and spreads are small:
 2 GW halve the revenue of January and December 2025 (to 52% and 48% of the price-taker value) but leave 74% in
 June. **The marginal revenue falls faster still**: at 2 GW the next MW of a 2-hour fleet earns 203 k PLN itself
 but adds only 129 k PLN to the fleet, at 5 GW 45 k PLN. The fleet's total revenue peaks at about 726 m PLN per
@@ -197,6 +215,38 @@ A response half as steep as the fitted curve, for example because neighbouring m
 charging and discharging than they did in 2024-2026, would leave 177 instead of 128 k PLN per MW at 5 GW. The
 direction and the shape of the result do not depend on the scale; its size does.
 
+### Robustness
+
+The 2-hour fleet again, each time with one choice of the main run changed (revenue per MW in k PLN per year, partial
+years annualised; the last two columns are relative to the variant's own first MW;
+[`results/robustness.csv`](results/robustness.csv)):
+
+| Variant | 0 GW | 1 GW | 2 GW | 5 GW | 10 GW | 2 GW vs 0 | 5 GW vs 0 |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| **as published (RCE, 2025, s = 0.84)** | **308** | **247** | **203** | **128** | **72** | **-34%** | **-58%** |
+| SDAC price (own curves, s = 0.82) | 328 | 266 | 221 | 143 | 81 | -32% | -56% |
+| base year 2024 (14 Jun to 31 Dec) | 379 | 305 | 247 | 150 | 83 | -35% | -60% |
+| base year 2026 (1 Jan to 21 Oct) | 426 | 348 | 295 | 199 | 120 | -31% | -53% |
+| impact scale 0.79 (low end of the interval) | 308 | 250 | 208 | 134 | 78 | -33% | -56% |
+| impact scale 0.91 (high end of the interval) | 308 | 243 | 197 | 120 | 65 | -36% | -61% |
+| out-of-fold curves (never fitted on the traded week) | 308 | 250 | 208 | 136 | 81 | -32% | -56% |
+| 160 segments instead of 40 | 308 | 247 | 203 | 128 | 73 | -34% | -58% |
+
+- **Price series.** On the SDAC price, which a battery on the day-ahead market would actually be paid, revenue is
+  6% higher at 0 GW and 9-12% higher with a fleet, because SDAC spreads are wider (mean daily spread 647 against
+  610 PLN/MWh in 2025); its own curves give $`s = 0.82`$. The relative drop is two points smaller.
+- **Year.** The amounts differ a lot between years (2026 spreads are a third wider than 2025's), the relative drop
+  much less: -31% to -35% at 2 GW and -53% to -60% at 5 GW.
+- **Impact scale and curves.** The ends of the bootstrap interval of $`s`$ move the 5 GW revenue between 120 and
+  134 k PLN. In the main run the curves of 2025 are fitted on data that include 2025; curves fitted without the
+  traded week give 2%, 6% and 11.5% more at 2, 5 and 10 GW (208, 136 and 81 k PLN), a drop of 56% at 5 GW.
+- **Discretisation.** 160 segments instead of 40 change the revenue by less than 1%.
+- **Foresight.** The day-ahead price is not known when bids are placed, so perfect foresight is an upper bound.
+  Replaying yesterday's optimal schedule on today's prices, a naive strategy that needs no forecast, earns 82% of
+  the perfect-foresight revenue of a single 2-hour battery in 2025 (251 against 308 k PLN per MW on the 360 days
+  without a clock change; 4 hours: 81%, [`results/foresight.csv`](results/foresight.csv)). A real operator with a
+  forecast lands between the two; the fleet runs keep perfect foresight.
+
 ## Context: how much storage is coming
 
 Quoted from public sources, read on 22 October 2026, **not computed here and to be verified** before reuse. A
@@ -239,14 +289,15 @@ eats the spread, not how large the spread will be.
   season. Interactions between hours (start-up costs, ramping, hydro and pumped storage shifting their own energy)
   are not represented.
 - **Arbitrage only, perfect foresight per day.** The fleet trades day-ahead energy with known prices, independently
-  each day. Balancing, reserves (FCR, aFRR), the capacity market, intraday trading, grid fees and taxes are not
+  each day; for a single battery, yesterday's schedule earns 82% of that (see Robustness). Balancing, reserves (FCR, aFRR), the capacity market, intraday trading, grid fees and taxes are not
   included; for real batteries they are a large part of revenue, and storage entering reserve markets saturates
   those too.
 - **One kind of battery, one kind of owner.** The fleet is an aggregate of identical batteries in a competitive
   market. A mix of durations, technical limits of individual sites, grid constraints and strategic bidding by large
   portfolios (which would hold back to keep spreads) are not modelled.
-- **One base year.** 2025 is the last full year in the data. Revenues of 2026 differ (bess-arbitrage-pl finds higher
-  price-taker revenue in 2026); run `--year 2026` for the year to date.
+- **One base year, one price series.** 2025 is the last full year in the data and RCE the main price. The PLN
+  amounts change a lot with the year and the series (first MW: 308 to 426 k PLN in the variants above); the relative
+  drops change much less. `--year 2026` replays the year to date in full detail.
 
 Market rules change (for example the move of the day-ahead market to 15-minute products on 1 October 2025, the
 definition of RCE or the rules of the capacity market) and should be checked against current sources before reusing
@@ -259,7 +310,8 @@ operator), downloaded from the reports API `https://api.raporty.pse.pl/api` with
 
 | Report | Fields used | Meaning |
 |---|---|---|
-| `rce-pln` | `rce_pln` | RCE, market price of electricity (day-ahead), PLN/MWh |
+| `rce-pln` | `rce_pln` | RCE (rynkowa cena energii), market price of electricity published by PSE, PLN/MWh; main price series |
+| `csdac-pln` | `csdac_pln` | SDAC day-ahead clearing price for the Polish bidding zone, PLN/MWh; robustness check |
 | `his-wlk-cal` ("Wielkości podstawowe") | `demand` | demand of the national power system, MW |
 | | `pv`, `wi` | total generation of PV and wind sources (units on and off the balancing market), MW |
 | | `swm_p`, `swm_np` | balance of parallel and non-parallel cross-border exchange (+ = import), MW; validation only |
@@ -268,20 +320,21 @@ operator), downloaded from the reports API `https://api.raporty.pse.pl/api` with
 
 The data are read with [pse-opendata](https://pypi.org/project/pse-opendata/), which converts PSE's `dtime_utc`
 (the **end** of each 15-minute interval) to the interval start, pages through the API and caches monthly Parquet
-files in `data/` (about 12 MB, not part of the repository); a month is downloaded again until the revision window of
+files in `data/` (about 16 MB, not part of the repository); a month is downloaded again until the revision window of
 its report has passed. The RCE price was hourly until 30 September 2025 (the four quarter-hours of an hour share one
 price) and has 15-minute resolution from 1 October 2025.
 
 **Terms of use.** PSE publishes conditions for re-using public sector information
 ([www.pse.pl, BIP, "Ponowne wykorzystywanie informacji sektora publicznego"](https://www.pse.pl/bip/ponowne-wykorzystanie-informacji-publicznej),
-entry changed on 14 October 2026, checked on 22 October 2026). They allow commercial and non-commercial re-use of
+entry changed on 14 October 2026, checked on 16 November 2026). They allow commercial and non-commercial re-use of
 information published on www.pse.pl free of charge, on condition that the user names the source and the date the
 information was obtained, removes the PSE logo, and, when the information has been processed, tells recipients that
 it was changed and how, without misleading them. PSE accepts no liability for processed information and notes that
 some materials may be protected by copyright or database rights. These conditions are written for www.pse.pl; this
 project applies them to the reports API of the same operator. Attribution as required:
 
-> Information obtained from www.pse.pl (PSE S.A. reports `rce-pln` and `his-wlk-cal`), state as of 22 October 2026.
+> Information obtained from www.pse.pl (PSE S.A. reports `rce-pln`, `csdac-pln` and `his-wlk-cal`), state as of
+> 16 November 2026.
 > The information has been processed in whole or in part: combined across reports, used to fit supply curves and to
 > simulate a battery fleet, and aggregated to annual, seasonal and monthly statistics. It is not an official PSE
 > publication.
@@ -294,16 +347,16 @@ The repository contains no raw PSE data, only derived statistics in `results/` a
 python -m venv .venv
 .venv/Scripts/python -m pip install -e ".[dev]"      # Linux/macOS: .venv/bin/python
 
-python -m bess_saturation fetch                       # download the PSE series into data/ (~12 MB, ~1 min)
-python -m bess_saturation run                         # validation, fleet sweep, results/, figures, dashboard
-python -m bess_saturation run --offline --today 2026-10-22 --workers 8   # rebuild from the cache
+python -m bess_saturation fetch                       # download the PSE series into data/ (~16 MB, ~2 min)
+python -m bess_saturation run                         # validation, fleet sweep, robustness, results/, dashboard
+python -m bess_saturation run --today 2026-10-22 --workers 8   # the published run: days up to 21 October 2026
 python -m bess_saturation run --year 2026 --results results_2026        # another base year
 python -m bess_saturation render                      # figures and dashboard from results/ only
 pytest -q                                             # synthetic data, no network
 ```
 
-A full run (validation, 42 fleet simulations of 365 days and 22 sensitivity runs, about 23,000 daily LPs) takes about
-8 minutes on a laptop with 8 worker processes.
+A full run (validation with a bootstrap interval, 42 fleet simulations of the base year, 22 sensitivity runs and 40
+robustness runs, about 37,000 daily LPs) takes 20-25 minutes on a laptop with 8 worker processes.
 
 ```
 src/bess_saturation/
@@ -311,6 +364,7 @@ src/bess_saturation/
   supply.py      monotone supply curves per month and hour, out-of-sample validation
   fleet.py       competitive-equilibrium dispatch of a price-making fleet (LP, MILP fallback)
   analysis.py    fleet-size sweep, marginal revenue, price statistics and daily profiles
+  robustness.py  variants (SDAC price, other years, impact-scale interval, out-of-fold curves, finer segments), foresight
   context.py     quoted public figures on the Polish storage fleet
   figures.py     README figures (matplotlib)
   dashboard.py   static HTML page (Plotly.js), light and dark theme

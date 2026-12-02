@@ -1,0 +1,41 @@
+variant,label,duration_h,power_gw,scale,segments,days,revenue_per_mw,spread_after,neg_hours_after,evening_after,cycles_per_day,change_vs_first_mw
+main,"as published (RCE, 2025, s = 0.84)",2,0,0.84,40,365,307838,609.933,352,629.962,1.3568,0
+main,"as published (RCE, 2025, s = 0.84)",2,1,0.84,40,365,247425,527.879,242,613.531,1.29295,-0.196248
+main,"as published (RCE, 2025, s = 0.84)",2,2,0.84,40,365,203150,462.764,196,599.455,1.23056,-0.340075
+main,"as published (RCE, 2025, s = 0.84)",2,5,0.84,40,365,128033,357.272,105,572.774,1.05224,-0.58409
+main,"as published (RCE, 2025, s = 0.84)",2,10,0.84,40,365,72354.3,279.697,77,550.736,0.837062,-0.76496
+scale_low,impact scale 0.79 (low end of the interval),2,0,0.79,40,365,307838,609.933,352,629.962,1.3568,0
+scale_low,impact scale 0.79 (low end of the interval),2,1,0.79,40,365,250343,532.069,243,614.451,1.29684,-0.18677
+scale_low,impact scale 0.79 (low end of the interval),2,2,0.79,40,365,207575,469.503,197,601.088,1.23815,-0.325701
+scale_low,impact scale 0.79 (low end of the interval),2,5,0.79,40,365,134061,366.702,113,575.51,1.06962,-0.564507
+scale_low,impact scale 0.79 (low end of the interval),2,10,0.79,40,365,78208,288.704,83,553.854,0.857571,-0.745944
+scale_high,impact scale 0.91 (high end of the interval),2,0,0.91,40,365,307838,609.933,352,629.962,1.3568,0
+scale_high,impact scale 0.91 (high end of the interval),2,1,0.91,40,365,243474,522.14,242,612.272,1.28711,-0.209085
+scale_high,impact scale 0.91 (high end of the interval),2,2,0.91,40,365,197162,453.651,193,597.255,1.22004,-0.359529
+scale_high,impact scale 0.91 (high end of the interval),2,5,0.91,40,365,120203,344.742,98,569.134,1.02802,-0.609525
+scale_high,impact scale 0.91 (high end of the interval),2,10,0.91,40,365,64891,267.843,71,546.322,0.809358,-0.789204
+out_of_fold,out-of-fold curves (never fitted on the traded week),2,0,0.84,40,365,307838,609.933,352,629.962,1.3568,0
+out_of_fold,out-of-fold curves (never fitted on the traded week),2,1,0.84,40,365,249525,532.827,249,614.032,1.29211,-0.189427
+out_of_fold,out-of-fold curves (never fitted on the traded week),2,2,0.84,40,365,208057,473.3,200,600.841,1.22714,-0.324134
+out_of_fold,out-of-fold curves (never fitted on the traded week),2,5,0.84,40,365,136190,370.593,128,576.098,1.04352,-0.557593
+out_of_fold,out-of-fold curves (never fitted on the traded week),2,10,0.84,40,365,80672.4,292.991,89,554.142,0.833735,-0.737939
+segments_160,160 segments instead of 40,2,0,0.84,160,365,307838,609.933,352,629.962,1.3568,0
+segments_160,160 segments instead of 40,2,1,0.84,160,365,247467,527.338,242,613.537,1.293,-0.196114
+segments_160,160 segments instead of 40,2,2,0.84,160,365,203206,460.588,195,599.456,1.2308,-0.339894
+segments_160,160 segments instead of 40,2,5,0.84,160,365,128253,349.648,102,572.731,1.053,-0.583376
+segments_160,160 segments instead of 40,2,10,0.84,160,365,72894,262.57,72,550.541,0.837815,-0.763207
+sdac,"SDAC price (own curves, s = 0.82)",2,0,0.82,40,365,327663,646.9,310,627.81,1.38509,0
+sdac,"SDAC price (own curves, s = 0.82)",2,1,0.82,40,365,266133,566.088,229,612.058,1.32445,-0.187786
+sdac,"SDAC price (own curves, s = 0.82)",2,2,0.82,40,365,221248,498.884,172,598.765,1.26731,-0.324769
+sdac,"SDAC price (own curves, s = 0.82)",2,5,0.82,40,365,142666,386.349,101,573.004,1.10619,-0.564597
+sdac,"SDAC price (own curves, s = 0.82)",2,10,0.82,40,365,81336.4,300.78,43,551.022,0.89222,-0.751768
+year_2024,"base year 2024 (14 Jun to 31 Dec, annualised)",2,0,0.84,40,201,379435,716.559,156,713.188,1.37395,0
+year_2024,"base year 2024 (14 Jun to 31 Dec, annualised)",2,1,0.84,40,201,305139,622.049,107,687.317,1.31358,-0.195809
+year_2024,"base year 2024 (14 Jun to 31 Dec, annualised)",2,2,0.84,40,201,246600,543.62,89,665.131,1.2748,-0.350086
+year_2024,"base year 2024 (14 Jun to 31 Dec, annualised)",2,5,0.84,40,201,150058,421.252,51,625.491,1.11235,-0.604523
+year_2024,"base year 2024 (14 Jun to 31 Dec, annualised)",2,10,0.84,40,201,82792.2,330.484,10,590.383,0.889592,-0.781802
+year_2026,"base year 2026 (01 Jan to 21 Oct, annualised)",2,0,0.84,40,294,425522,821.686,323,749.348,1.38729,0
+year_2026,"base year 2026 (01 Jan to 21 Oct, annualised)",2,1,0.84,40,294,348071,717.326,162,729.233,1.30678,-0.182013
+year_2026,"base year 2026 (01 Jan to 21 Oct, annualised)",2,2,0.84,40,294,294850,638.492,124,713.113,1.2465,-0.307087
+year_2026,"base year 2026 (01 Jan to 21 Oct, annualised)",2,5,0.84,40,294,199288,503.428,78,683.052,1.10191,-0.531662
+year_2026,"base year 2026 (01 Jan to 21 Oct, annualised)",2,10,0.84,40,294,120260,392.757,69,654.234,0.922845,-0.717382

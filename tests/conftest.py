@@ -36,7 +36,7 @@ def synthetic(start: date, end: date, seed: int = 0, noise: float = 20.0) -> tup
     idx = quarter_hours(start, end)
     local = idx.tz_convert(TZ)
     hour = np.asarray(local.hour + local.minute / 60, dtype=float)
-    doy = np.asarray(local.dayofyear, dtype=float)
+    doy = np.asarray(local.day_of_year, dtype=float)
     summer = 0.5 + 0.5 * np.cos((doy - 172) / 365 * 2 * np.pi)
     daylight = 8 + 8 * summer
     sun = np.clip(np.sin((hour - (12.5 - daylight / 2)) / daylight * np.pi), 0, None)

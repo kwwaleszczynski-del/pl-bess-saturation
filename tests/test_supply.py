@@ -2,10 +2,20 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
-
-from bess_saturation.supply import Curve, JoinedCurve, SupplyModel, block_of, pav, validate
-
 from conftest import true_curve
+
+from bess_saturation.supply import (
+    Curve,
+    FoldedModel,
+    JoinedCurve,
+    SupplyModel,
+    block_of,
+    oof_predict,
+    pav,
+    response_detail,
+    validate,
+    week_folds,
+)
 
 
 def test_pav_is_non_decreasing_and_keeps_weighted_mean():
@@ -71,3 +81,30 @@ def test_validation_recovers_a_known_curve(two_years):
     assert 0.8 < cv["slope_ratio_large"] < 1.2
     assert set(table["test"]) == {"blocked_cv", "year_ahead"}
     assert (table["pairs"] > 0).all()
+
+
+def test_week_folds_follow_iso_weeks_whatever_the_subset(spring_frame):
+    fold = week_folds(spring_frame.index, 5)
+    iso = spring_frame.index.tz_convert("Europe/Warsaw").isocalendar()
+    week = (iso["year"].astype(int) * 100 + iso["week"].astype(int)).to_numpy()
+    assert all(len(set(fold[week == w])) == 1 for w in np.unique(week))      # one fold per ISO week
+    assert len(set(fold[np.unique(week, return_index=True)[1]][:5])) == 5    # consecutive weeks take turns
+    part = spring_frame.iloc[5000:9000]
+    assert (week_folds(part.index, 5) == fold[5000:9000]).all()
+
+
+def test_folded_model_is_the_out_of_fold_prediction(spring_frame):
+    params = {"blocks": 24, "n_bins": 10}
+    folded = FoldedModel.fit(spring_frame, **params)
+    assert np.allclose(folded.predict(spring_frame), oof_predict(spring_frame, params), equal_nan=True)
+    shift = folded.shift(spring_frame, 2000.0)
+    assert np.all(shift >= 0) and shift.mean() > 0
+
+
+def test_response_detail_interval_and_seasons(two_years):
+    summary, seasons = response_detail(two_years, {"blocks": 24, "n_bins": 10}, n_boot=300)
+    assert summary["ci_low"] < summary["response_ratio"] < summary["ci_high"]
+    assert 0.8 < summary["response_ratio"] < 1.2
+    assert list(seasons["season"]) == ["winter", "spring", "summer", "autumn"]
+    summer = seasons.set_index("season").loc["summer"]
+    assert summer["pairs"] > 0 and summer["pairs_large"] <= summer["pairs"]

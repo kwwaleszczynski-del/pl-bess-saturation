@@ -27,14 +27,12 @@ import numpy as np
 import pandas as pd
 
 from bess_saturation.fleet import FleetParams, FleetResult, simulate
-from bess_saturation.supply import SupplyModel
+from bess_saturation.supply import SEASONS, SupplyModel
 
 log = logging.getLogger(__name__)
 
 EVENING = (17, 21)   # local clock hours [start, end)
 MIDDAY = (10, 15)
-SEASONS = {12: "winter", 1: "winter", 2: "winter", 3: "spring", 4: "spring", 5: "spring",
-           6: "summer", 7: "summer", 8: "summer", 9: "autumn", 10: "autumn", 11: "autumn"}
 
 
 def summarise(result: FleetResult) -> dict:

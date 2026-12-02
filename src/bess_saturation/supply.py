@@ -13,7 +13,9 @@ The fleet model only uses differences f_g(L + x) - f_g(L), so the curve's level 
 
 Validation (``validate``) holds out whole weeks (blocked cross-validation) or uses last year's curves for the same
 month, and scores how well curve differences explain price differences between the same quarter-hour on two
-consecutive days, where the hour-of-day pattern cancels and only the slope of the curve is tested.
+consecutive days, where the hour-of-day pattern cancels and only the slope of the curve is tested. ``response_detail``
+adds a week-block bootstrap interval and seasonal values of the response ratio; ``FoldedModel`` applies the curves
+out of fold, so a simulation never trades prices its curves were fitted on.
 
 Usage:
     model = SupplyModel.fit(frame, blocks=6)
@@ -22,12 +24,16 @@ Usage:
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 
 import numpy as np
 import pandas as pd
 
 TZ = "Europe/Warsaw"
 INTERVAL_H = 0.25
+WEEK_EPOCH = date(2024, 1, 1)   # a Monday: weeks are counted from here, so they coincide with ISO weeks
+SEASONS = {12: "winter", 1: "winter", 2: "winter", 3: "spring", 4: "spring", 5: "spring",
+           6: "summer", 7: "summer", 8: "summer", 9: "autumn", 10: "autumn", 11: "autumn"}
 
 
 def merge(prices: pd.DataFrame, mix: pd.DataFrame) -> pd.DataFrame:
@@ -77,7 +83,7 @@ class Curve:
     y: np.ndarray
 
     @classmethod
-    def fit(cls, load: np.ndarray, price: np.ndarray, n_bins: int = 20, min_per_bin: int = 24) -> "Curve":
+    def fit(cls, load: np.ndarray, price: np.ndarray, n_bins: int = 20, min_per_bin: int = 24) -> Curve:
         load, price = np.asarray(load, dtype=float), np.asarray(price, dtype=float)
         n_bins = int(max(2, min(n_bins, len(load) // min_per_bin)))
         edges = np.quantile(load, np.linspace(0, 1, n_bins + 1))
@@ -146,7 +152,7 @@ class SupplyModel:
 
     @classmethod
     def fit(cls, df: pd.DataFrame, blocks: int = 6, load: str = "residual", n_bins: int = 20,
-            month_bins: int = 30) -> "SupplyModel":
+            month_bins: int = 30) -> SupplyModel:
         curves = {}
         blk = block_of(df["hour"].to_numpy(), blocks)
         for month, idx in df.groupby("month").indices.items():
@@ -179,6 +185,49 @@ class SupplyModel:
         return self.predict(df, extra) - self.predict(df)
 
 
+def week_folds(index: pd.DatetimeIndex, folds: int) -> np.ndarray:
+    """Fold of each interval: consecutive ISO weeks (local time) are dealt to ``folds`` groups in turn.
+
+    A week always gets the same fold, whatever frame it is part of, so curves fitted without a fold can be applied
+    to any subset of the data.
+    """
+    days = (index.tz_convert(TZ).tz_localize(None).normalize() - pd.Timestamp(WEEK_EPOCH)).days
+    return (np.asarray(days) // 7) % folds
+
+
+@dataclass
+class FoldedModel:
+    """``SupplyModel`` curves fitted without the fold (``week_folds``) of each interval they are applied to.
+
+    Drop-in for ``SupplyModel`` in the fleet simulation: groups are (fold, month, block), so every interval moves
+    along a curve that has not seen its own week's prices.
+    """
+    models: list[SupplyModel]
+    load: str
+    curves: dict
+
+    @classmethod
+    def fit(cls, df: pd.DataFrame, folds: int = 5, **kw) -> FoldedModel:
+        fold = week_folds(df.index, folds)
+        models = [SupplyModel.fit(df[fold != k], **kw) for k in range(folds)]
+        curves = {(k, *key): c for k, m in enumerate(models) for key, c in m.curves.items()}
+        return cls(models, models[0].load, curves)
+
+    def group_indices(self, df: pd.DataFrame) -> dict[tuple, np.ndarray]:
+        fold = week_folds(df.index, len(self.models))
+        out = {}
+        for k, model in enumerate(self.models):
+            sel = np.flatnonzero(fold == k)
+            for key, idx in model.group_indices(df.iloc[sel]).items():
+                if key not in model.curves:
+                    raise ValueError(f"no out-of-fold curve for {key} in fold {k}")
+                out[(k, *key)] = sel[idx]
+        return out
+
+    predict = SupplyModel.predict
+    shift = SupplyModel.shift
+
+
 LARGE_SHIFT_MW = 2000.0   # day-to-day load changes of at least this size test the slope at the fleet's scale
 
 
@@ -188,7 +237,7 @@ def _pairs(df: pd.DataFrame, pred: np.ndarray) -> pd.DataFrame:
                           "price": df["price"].to_numpy(), "pred": pred, "load": df["residual"].to_numpy()})
     prev = frame.assign(date=frame["date"] + pd.Timedelta(days=1))
     j = frame.merge(prev, on=["date", "minute"], suffixes=("", "_prev")).dropna()
-    return pd.DataFrame({"dp": j["price"] - j["price_prev"], "dpred": j["pred"] - j["pred_prev"],
+    return pd.DataFrame({"date": j["date"], "dp": j["price"] - j["price_prev"], "dpred": j["pred"] - j["pred_prev"],
                          "dload": j["load"] - j["load_prev"]})
 
 
@@ -210,7 +259,7 @@ def _scores(df: pd.DataFrame, pred: np.ndarray) -> dict:
     return {"r2_level": _r2(df["price"].to_numpy()[ok], pred[ok]), "r2_day_to_day": _r2(pairs["dp"], pairs["dpred"]),
             "mae_day_to_day": float(np.mean(np.abs(pairs["dp"] - pairs["dpred"]))), "slope_ratio": _slope(pairs),
             "slope_ratio_large": _slope(large), "r2_day_to_day_large": _r2(large["dp"], large["dpred"]),
-            "pairs": int(len(pairs)), "pairs_large": int(len(large))}
+            "pairs": len(pairs), "pairs_large": len(large)}
 
 
 def validate(df: pd.DataFrame, configs: list[dict], folds: int = 5) -> pd.DataFrame:
@@ -223,18 +272,11 @@ def validate(df: pd.DataFrame, configs: list[dict], folds: int = 5) -> pd.DataFr
     of actual on predicted differences (1 = the curve's slope is right on average, < 1 = too steep), also for pairs
     whose residual load differs by at least ``LARGE_SHIFT_MW`` (the size of move a GW-scale fleet makes).
     """
-    week = df.index.tz_convert(TZ).isocalendar()
-    week_id = (week["year"].astype(int) * 100 + week["week"].astype(int)).to_numpy()
-    fold = pd.Series(week_id).rank(method="dense").astype(int).to_numpy() % folds
     rows = []
     for cfg in configs:
         name = cfg.get("name") or str(cfg)
         params = {k: v for k, v in cfg.items() if k != "name"}
-        pred = np.full(len(df), np.nan)
-        for k in range(folds):
-            train, test = df[fold != k], df[fold == k]
-            pred[fold == k] = _fit_any(train, **params).predict(test)
-        rows.append({"config": name, "test": "blocked_cv", **_scores(df, pred)})
+        rows.append({"config": name, "test": "blocked_cv", **_scores(df, oof_predict(df, params, folds))})
         pred = np.full(len(df), np.nan)
         months = df["month"].to_numpy()
         for month in np.unique(months):
@@ -247,6 +289,46 @@ def validate(df: pd.DataFrame, configs: list[dict], folds: int = 5) -> pd.DataFr
             pred[test_sel] = _fit_any(train, **params).predict(shifted)
         rows.append({"config": name, "test": "year_ahead", **_scores(df, pred)})
     return pd.DataFrame(rows)
+
+
+def oof_predict(df: pd.DataFrame, params: dict, folds: int = 5) -> np.ndarray:
+    """Curve prices of every interval from curves fitted without its fold (blocked cross-validation)."""
+    fold = week_folds(df.index, folds)
+    pred = np.full(len(df), np.nan)
+    for k in range(folds):
+        pred[fold == k] = _fit_any(df[fold != k], **params).predict(df[fold == k])
+    return pred
+
+
+def response_detail(df: pd.DataFrame, params: dict, folds: int = 5, n_boot: int = 2000,
+                    seed: int = 0) -> tuple[dict, pd.DataFrame]:
+    """Response ratio of one configuration with a week-block bootstrap interval, and the ratio by season.
+
+    Pairs of the blocked cross-validation whose residual load differs by at least ``LARGE_SHIFT_MW`` are grouped by
+    the ISO week of the later day. Whole weeks are drawn with replacement ``n_boot`` times and the OLS slope of actual
+    on predicted changes is recomputed, which keeps the dependence between quarter-hours of one week; the interval
+    is the 2.5-97.5 % range. The season table gives the ratio for all pairs and for the large ones.
+    """
+    pred = oof_predict(df, params, folds)
+    ok = ~np.isnan(pred)
+    pairs = _pairs(df[ok], pred[ok])
+    large = pairs[pairs["dload"].abs() >= LARGE_SHIFT_MW]
+    x, y = large["dpred"].to_numpy(), large["dp"].to_numpy()
+    week = np.asarray((large["date"] - pd.Timestamp(WEEK_EPOCH)).dt.days) // 7
+    stats = pd.DataFrame({"n": 1.0, "x": x, "y": y, "xx": x * x, "xy": x * y}).groupby(week).sum().to_numpy()
+    draws = np.random.default_rng(seed).integers(0, len(stats), size=(n_boot, len(stats)))
+    n, sx, sy, sxx, sxy = np.moveaxis(stats[draws].sum(axis=1), -1, 0)
+    boot = (n * sxy - sx * sy) / (n * sxx - sx * sx)
+    summary = {"response_ratio": _slope(large), "ci_low": float(np.percentile(boot, 2.5)),
+               "ci_high": float(np.percentile(boot, 97.5)), "weeks": len(stats), "pairs_large": len(large)}
+    season = pairs["date"].dt.month.map(SEASONS)
+    rows = []
+    for name in ("winter", "spring", "summer", "autumn"):
+        part = pairs[season == name]
+        big = part[part["dload"].abs() >= LARGE_SHIFT_MW]
+        rows.append({"season": name, "response_ratio": _slope(part), "response_ratio_large": _slope(big),
+                     "pairs": len(part), "pairs_large": len(big)})
+    return summary, pd.DataFrame(rows)
 
 
 @dataclass

@@ -16,7 +16,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from bess_saturation.context import CONTEXT_ROWS, CONTEXT_NOTE
+from bess_saturation.context import CONTEXT_NOTE, CONTEXT_ROWS
 
 PLOTLY_JS = "https://cdn.plot.ly/plotly-2.35.2.min.js"
 REPO_URL = "https://github.com/kwwaleszczynski-del/pl-bess-saturation"
@@ -99,6 +99,43 @@ def sensitivity_table(results: Path, meta: dict) -> str:
             '<p class="note">Revenue of a 2-hour fleet, thousand PLN per MW per year.</p>')
 
 
+ROBUSTNESS_ORDER = ["main", "sdac", "year_2024", "year_2026", "scale_low", "scale_high", "out_of_fold",
+                    "segments_160"]
+
+
+def robustness_table(results: Path) -> str:
+    """Revenue of the 2-hour fleet per variant (results/robustness.csv) and the foresight check."""
+    path = results / "robustness.csv"
+    if not path.exists():
+        return '<p class="note">Robustness runs were skipped (--no-sensitivity).</p>'
+    t = pd.read_csv(path)
+    gws = sorted(set(t["power_gw"]))
+    head = "".join(f"<th>{gw:g} GW</th>" for gw in gws) + "<th>2 GW vs 0</th><th>5 GW vs 0</th>"
+    rows = []
+    order = [v for v in ROBUSTNESS_ORDER if v in set(t["variant"])] + \
+        [v for v in dict.fromkeys(t["variant"]) if v not in ROBUSTNESS_ORDER]
+    for name in order:
+        g = t[t["variant"] == name].set_index("power_gw")
+        cells = "".join(f"<td>{_fmt(g.at[gw, 'revenue_per_mw'] / 1000, ',.0f')}</td>" for gw in gws)
+        cells += "".join(f"<td>{_fmt(100 * g.at[gw, 'change_vs_first_mw'], '+.0f', '%')}</td>"
+                         if gw in g.index else "<td>n/a</td>" for gw in (2.0, 5.0))
+        mark = ' class="hl"' if name == "main" else ""
+        rows.append(f'<tr{mark}><th>{html.escape(str(g["label"].iloc[0]))}</th>{cells}</tr>')
+    note = ("Revenue of a 2-hour fleet, thousand PLN per MW per year (partial years annualised); the last two columns "
+            "are relative to the variant's own first MW.")
+    fs = results / "foresight.csv"
+    if fs.exists():
+        f = pd.read_csv(fs).set_index("duration_h")
+        if 2.0 in f.index:
+            r = f.loc[2.0]
+            note += (f" Perfect foresight is an upper bound: replaying yesterday's optimal schedule on today's prices "
+                     f"earns {100 * r['ratio']:.0f}% of it for a single 2-hour battery "
+                     f"({r['previous_day_per_mw'] / 1000:,.0f} vs {r['perfect_per_mw'] / 1000:,.0f} k PLN per MW, "
+                     f"{int(r['days'])} days).")
+    return (f'<table><thead><tr><th class="l">Variant</th>{head}</tr></thead><tbody>{"".join(rows)}</tbody></table>'
+            f'<p class="note">{html.escape(note)}</p>')
+
+
 def context_table() -> str:
     rows = "".join(f"<tr><th>{html.escape(item)}</th><td class=\"l\">{html.escape(value)}</td>"
                    f"<td class=\"l\"><a href=\"{html.escape(url)}\">{html.escape(source)}</a></td></tr>"
@@ -119,8 +156,11 @@ def write_dashboard(results: Path, out_dir: Path) -> Path:
         "%%REFERENCE%%": REFERENCE_URL,
         "%%YEAR%%": str(meta["base_year"]),
         "%%SCALE%%": f"{meta['impact_scale']:.2f}",
+        "%%INTERVAL%%": (f"{meta['impact_scale_interval'][0]:.2f}-{meta['impact_scale_interval'][1]:.2f}"
+                         if meta.get("impact_scale_interval") else "n/a"),
         "%%VALIDATION%%": validation_table(results, meta),
         "%%SENSITIVITY%%": sensitivity_table(results, meta),
+        "%%ROBUSTNESS%%": robustness_table(results),
         "%%CONTEXT%%": context_table(),
         "%%GENERATED%%": html.escape(str(meta.get("generated_utc", ""))),
         "%%DOWNLOADED%%": html.escape(str(meta.get("data_downloaded", ""))),
@@ -208,12 +248,13 @@ footer { margin-top: 32px; font-size: 13px; color: var(--muted); }
 <main>
 <h1>How much does the next gigawatt of batteries earn in Poland?</h1>
 <p class="lead">Batteries earn from the spread between cheap and expensive hours, and every battery that charges at
-noon and discharges in the evening narrows that spread for all the others. This page replays the %%YEAR%%
-day-ahead prices (RCE) with a fleet of 0-10 GW of batteries that moves prices along an empirical supply curve
-fitted on public PSE data, and shows what is left for each MW. It illustrates the mechanism; it is not a price
-forecast.</p>
+noon and discharges in the evening narrows that spread for all the others. This page replays the %%YEAR%% RCE
+prices (the market price of electricity published by PSE, which is not the same as the SDAC day-ahead clearing price;
+see Robustness) with a fleet of 0-10 GW of batteries that moves prices along an empirical supply curve fitted on
+public PSE data, and shows what is left for each MW. The amounts belong to %%YEAR%% prices; the relative drops carry
+over to other years better. It illustrates the mechanism; it is not a price forecast.</p>
 <p class="meta">Generated %%GENERATED%% UTC from PSE data obtained %%DOWNLOADED%%. Price impact scale %%SCALE%%
-(calibrated out of sample). <a href="%%REPO%%">Code and method</a></p>
+(calibrated out of sample, 95% interval %%INTERVAL%%). <a href="%%REPO%%">Code and method</a></p>
 
 <div class="controls">
   <label for="gw">Battery fleet <output id="gw-out">2.0 GW</output></label>
@@ -253,12 +294,18 @@ curve of that month and hour. A battery moves the load left (discharging) or rig
 <p class="note">Day-to-day change: price difference between the same quarter-hour on two consecutive days, against
 the difference the curve predicts; the hour-of-day pattern cancels, so this tests the slope. Response ratio: OLS
 slope of actual on predicted changes for load moves of at least 2 GW (1 = right on average, below 1 = the curve
-overstates the response). The highlighted row sets the impact scale %%SCALE%%.</p>
+overstates the response). The highlighted row sets the impact scale %%SCALE%%; resampling whole weeks gives a 95%
+interval of %%INTERVAL%%. The ratio is higher in winter and summer than in spring and autumn
+(results/response_by_season.csv).</p>
 <div class="table-wrap">%%VALIDATION%%</div></section>
 
 <div class="grid">
 <section class="card"><h2>Sensitivity to the price response</h2><div class="table-wrap">%%SENSITIVITY%%</div>
 </section>
+<section class="card wide"><h2>Robustness</h2><p>The 2-hour fleet again, each time with one choice changed: the SDAC
+day-ahead price instead of RCE (with its own curves and impact scale), other base years, the ends of the
+impact-scale interval, curves fitted without the traded week, and a finer representation of the price response.</p>
+<div class="table-wrap">%%ROBUSTNESS%%</div></section>
 <section class="card"><h2>Comparison with a price taker</h2><p>At 0 GW the model reproduces the price-taker
 backtest of <a href="%%REFERENCE%%">bess-arbitrage-pl</a> exactly (same battery parameters: 87% round-trip
 efficiency, SoC 5-95%, at most 1.5 cycles per day, 30 PLN/MWh degradation cost). That backtest is the revenue of
@@ -274,14 +321,17 @@ historically along the fitted curve. Batteries abroad, new interconnectors and f
 modelled.</li>
 <li>Nothing else reacts: the PV, wind, demand, conventional fleet, pumped storage and their bids stay as observed
 in %%YEAR%%. In reality curtailment at negative prices, demand response and plant retirements change the curve.</li>
-<li>Day-ahead energy arbitrage only, with perfect foresight per day; no balancing, reserves, capacity market,
-intraday trading or grid fees. The fleet is one aggregate of identical batteries in a competitive market.</li>
+<li>Day-ahead energy arbitrage only, with perfect foresight per day (an upper bound, see Robustness); no balancing,
+reserves, capacity market, intraday trading or grid fees. The fleet is one aggregate of identical batteries in a
+competitive market.</li>
+<li>One base year: the amounts in PLN belong to %%YEAR%% prices and differ by year; the relative drops are more
+stable.</li>
 <li>The supply curve is fitted on 2024-2026 data with one price-impact scale for all seasons; the response ratio is
-higher in winter and lower in spring.</li></ul></section>
+higher in winter and summer and lower in spring and autumn.</li></ul></section>
 
 <footer>
-<p>Source: information obtained from www.pse.pl (PSE S.A. public reports, api.raporty.pse.pl), reports rce-pln and
-his-wlk-cal, state as of %%DOWNLOADED%%. The information has been processed in whole or in part (combined,
+<p>Source: information obtained from www.pse.pl (PSE S.A. public reports, api.raporty.pse.pl), reports rce-pln,
+csdac-pln and his-wlk-cal, state as of %%DOWNLOADED%%. The information has been processed in whole or in part (combined,
 modelled and aggregated); it is not an official PSE publication. Download the results: <a href="sweep.csv">sweep.csv</a>.
 Market rules change and need to be checked against current sources. This is an illustration of a mechanism, not a
 price forecast and not investment advice.</p>
